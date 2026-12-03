@@ -241,3 +241,185 @@ bootstrap_results |>
 The bootstrap distribution of R-squared is approximately symmetric and centered around 0.94, indicating that the model explains a large proportion of the variation in maximum temperature using minimum temperature and precipitation. The 95% bootstrap confidence interval for R-squared is (0.934, 0.946).
 
 The bootstrap distribution of the product of the two regression coefficients is approximately bell-shaped and centered around a negative value. The 95% bootstrap confidence interval for the product of the coefficients is (-0.00821, -0.00373). Since this interval does not include zero, there is evidence that the product of the coefficients is negative.
+
+## Problem 3: Birthweight
+
+### Load and Clean the Data
+
+```{r}
+birthweight_df <- readr::read_csv(
+  "data/birthweight.csv",
+  show_col_types = FALSE
+)
+
+birthweight_df <- birthweight_df |>
+  janitor::clean_names() |>
+  mutate(
+    babysex = factor(babysex, levels = c(1, 2),
+                     labels = c("Male", "Female")),
+    frace = factor(frace),
+    malform = factor(malform, levels = c(0, 1),
+                     labels = c("Absent", "Present")),
+    mrace = factor(mrace)
+  )
+
+glimpse(birthweight_df)
+```
+
+### Missing Values
+
+```{r}
+birthweight_df |>
+  summarise(
+    across(everything(), ~ sum(is.na(.x)))
+  )
+```
+
+### Prepare Analysis Dataset
+
+```{r}
+birthweight_analysis <- birthweight_df |>
+  select(bwt, blength, gaweeks, bhead, babysex,
+         momage, ppbmi, smoken) |>
+  drop_na()
+
+dim(birthweight_analysis)
+```
+
+### Proposed Regression Model
+
+```{r}
+proposed_model <- lm(
+  bwt ~ blength + gaweeks + bhead + babysex +
+    momage + ppbmi + smoken,
+  data = birthweight_analysis
+)
+
+summary(proposed_model)
+```
+
+### Residuals versus Fitted Values
+
+```{r}
+birthweight_analysis |>
+  modelr::add_predictions(proposed_model) |>
+  modelr::add_residuals(proposed_model) |>
+  ggplot(aes(x = pred, y = resid)) +
+  geom_point(alpha = 0.5) +
+  geom_hline(yintercept = 0, linetype = "dashed",
+             color = "red") +
+  labs(
+    title = "Residuals versus Fitted Values",
+    x = "Fitted Values",
+    y = "Residuals"
+  ) +
+  theme_minimal()
+```
+
+### Cross-Validation
+
+```{r}
+set.seed(123)
+
+cv_df <- modelr::crossv_mc(
+  birthweight_analysis,
+  n = 100
+) |>
+  mutate(
+    train = map(train, as_tibble),
+    test = map(test, as_tibble)
+  )
+```
+
+### Fit Three Models
+
+```{r}
+cv_df <- cv_df |>
+  mutate(
+    model_1 = map(
+      train,
+      ~ lm(
+        bwt ~ blength + gaweeks + bhead + babysex +
+          momage + ppbmi + smoken,
+        data = .x
+      )
+    ),
+    model_2 = map(
+      train,
+      ~ lm(bwt ~ blength + gaweeks, data = .x)
+    ),
+    model_3 = map(
+      train,
+      ~ lm(bwt ~ bhead * blength * babysex, data = .x)
+    )
+  )
+```
+
+### Calculate Prediction Errors
+
+```{r}
+cv_df <- cv_df |>
+  mutate(
+    rmse_1 = map2_dbl(
+      model_1, test,
+      ~ modelr::rmse(model = .x, data = .y)
+    ),
+    rmse_2 = map2_dbl(
+      model_2, test,
+      ~ modelr::rmse(model = .x, data = .y)
+    ),
+    rmse_3 = map2_dbl(
+      model_3, test,
+      ~ modelr::rmse(model = .x, data = .y)
+    )
+  )
+```
+
+### Compare Models
+
+```{r}
+cv_df |>
+  select(.id, rmse_1, rmse_2, rmse_3) |>
+  pivot_longer(
+    cols = starts_with("rmse"),
+    names_to = "model",
+    values_to = "rmse"
+  ) |>
+  mutate(
+    model = recode(
+      model,
+      rmse_1 = "Proposed model",
+      rmse_2 = "Main effects model",
+      rmse_3 = "Interaction model"
+    )
+  ) |>
+  ggplot(aes(x = model, y = rmse)) +
+  geom_boxplot() +
+  labs(
+    title = "Cross-Validated Prediction Error",
+    x = "Model",
+    y = "RMSE"
+  ) +
+  theme_minimal()
+```
+
+### Average Prediction Error
+
+```{r}
+cv_df |>
+  summarise(
+    proposed_model_rmse = mean(rmse_1),
+    main_effects_rmse = mean(rmse_2),
+    interaction_model_rmse = mean(rmse_3)
+  )
+```
+
+### Interpretation
+
+The proposed regression model included infant length, gestational age, head circumference, baby's sex, maternal age, pre-pregnancy BMI, and maternal smoking to predict birthweight. These predictors were selected because they represent infant characteristics and maternal factors that may be associated with birthweight.
+
+The model was statistically significant (p < 0.001), with an R-squared of 0.6923, indicating that approximately 69.2% of the variation in birthweight was explained by the selected predictors. Infant length, gestational age, head circumference, baby's sex, maternal age, pre-pregnancy BMI, and maternal smoking were statistically significant predictors at the 0.05 level. Holding the other variables constant, maternal smoking was associated with a decrease of approximately 2.03 grams in birthweight per additional cigarette smoked per day.
+
+The residual standard error was 284.3 grams. The residual-versus-fitted plot was used to assess the model's fit and identify potential patterns in the residuals.
+
+Cross-validation was used to compare the predictive performance of the three models. The proposed model had the lowest average RMSE (285 grams), followed by the interaction model (288 grams) and the main-effects model (331 grams). Therefore, the proposed model demonstrated the best predictive performance among the three models.
