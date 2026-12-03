@@ -1,0 +1,150 @@
+---
+title: "Homework 6"
+author: "Vidhi Patel"
+output: github_document
+---
+
+```{r setup, message=FALSE, warning=FALSE}
+# Load packages
+library(tidyverse)
+library(broom)
+```
+
+## Problem 1: Homicide Data
+
+```{r}
+# Import data
+homicide_df <- read_csv(
+  "data/homicide_data.csv",
+  show_col_types = FALSE
+)
+
+# Inspect data
+glimpse(homicide_df)
+dim(homicide_df)
+```
+
+```{r}
+# Check Tulsa entry
+homicide_df |>
+  distinct(city, state) |>
+  filter(city == "Tulsa")
+```
+
+```{r}
+# Clean and prepare data
+homicide_clean <- homicide_df |>
+  mutate(
+    city_state = str_c(city, state, sep = ", "),
+    solved = as.numeric(disposition == "Closed by arrest"),
+    victim_age = na_if(victim_age, "Unknown"),
+    victim_age = as.numeric(victim_age),
+    victim_sex = factor(victim_sex, levels = c("Female", "Male")),
+    victim_race = factor(victim_race, levels = c("Black", "White"))
+  ) |>
+  filter(
+    !city_state %in% c(
+      "Dallas, TX",
+      "Phoenix, AZ",
+      "Kansas City, MO",
+      "Tulsa, AL"
+    ),
+    victim_race %in% c("Black", "White"),
+    !is.na(victim_age),
+    !is.na(victim_sex),
+    !is.na(victim_race)
+  )
+
+# Inspect cleaned data
+glimpse(homicide_clean)
+dim(homicide_clean)
+```
+
+```{r}
+# Logistic regression for Baltimore, MD
+baltimore_df <- homicide_clean |>
+  filter(city_state == "Baltimore, MD")
+
+baltimore_fit <- glm(
+  solved ~ victim_age + victim_sex + victim_race,
+  data = baltimore_df,
+  family = binomial()
+)
+
+# Tidy Baltimore model and obtain adjusted odds ratios
+baltimore_results <- baltimore_fit |>
+  broom::tidy(
+    conf.int = TRUE,
+    exponentiate = TRUE
+  )
+
+baltimore_results
+
+# Extract male versus female adjusted odds ratio
+baltimore_results |>
+  filter(term == "victim_sexMale") |>
+  select(term, estimate, conf.low, conf.high)
+```
+
+The adjusted odds ratio for male versus female victims is 0.426 (95% CI: 0.324, 0.558). After adjusting for victim age and race, homicides involving male victims had approximately 57.4% lower odds of being solved compared with homicides involving female victims in Baltimore. Since the confidence interval does not include 1, this association is statistically significant.
+
+```{r}
+# Fit logistic regression models for all cities
+city_results <- homicide_clean |>
+  group_by(city_state) |>
+  nest() |>
+  mutate(
+    model = map(
+      data,
+      ~ glm(
+        solved ~ victim_age + victim_sex + victim_race,
+        data = .x,
+        family = binomial()
+      )
+    ),
+    results = map(
+      model,
+      ~ broom::tidy(
+        .x,
+        conf.int = TRUE,
+        exponentiate = TRUE
+      )
+    )
+  ) |>
+  select(city_state, results) |>
+  unnest(results) |>
+  filter(term == "victim_sexMale") |>
+  select(city_state, estimate, conf.low, conf.high, p.value)
+
+# Display city-specific results
+city_results
+```
+
+```{r}
+# Plot adjusted odds ratios and confidence intervals
+city_results |>
+  mutate(
+    city_state = fct_reorder(city_state, estimate)
+  ) |>
+  ggplot(aes(x = city_state, y = estimate)) +
+  geom_point() +
+  geom_errorbar(
+    aes(ymin = conf.low, ymax = conf.high),
+    width = 0.2
+  ) +
+  geom_hline(
+    yintercept = 1,
+    linetype = "dashed",
+    color = "red"
+  ) +
+  coord_flip() +
+  scale_y_log10() +
+  labs(
+    title = "Adjusted Odds Ratios for Solving Homicides",
+    x = "City",
+    y = "Adjusted Odds Ratio (Male vs Female)"
+  ) +
+  theme_minimal()
+```
+
+The plot shows variation in the adjusted odds ratios for solving homicides between male and female victims across the 47 cities. The odds ratios are adjusted for victim age and race. In cities where the odds ratio is below 1, homicides involving male victims have lower odds of being solved than those involving female victims. In cities where the odds ratio is above 1, the opposite association is observed. Confidence intervals that cross 1 indicate that the estimated association is not statistically significant at the 0.05 level. Baltimore and several other cities show substantially lower odds of solving homicides involving male victims, while the magnitude and direction of the association vary across cities.
