@@ -8,6 +8,7 @@ output: github_document
 # Load packages
 library(tidyverse)
 library(broom)
+library(p8105.datasets)
 ```
 
 ## Problem 1: Homicide Data
@@ -148,3 +149,95 @@ city_results |>
 ```
 
 The plot shows variation in the adjusted odds ratios for solving homicides between male and female victims across the 47 cities. The odds ratios are adjusted for victim age and race. In cities where the odds ratio is below 1, homicides involving male victims have lower odds of being solved than those involving female victims. In cities where the odds ratio is above 1, the opposite association is observed. Confidence intervals that cross 1 indicate that the estimated association is not statistically significant at the 0.05 level. Baltimore and several other cities show substantially lower odds of solving homicides involving male victims, while the magnitude and direction of the association vary across cities.
+
+
+## Problem 2: Weather Data
+
+```{r}
+# Load Central Park weather data
+data("weather_df")
+
+# Inspect the data
+glimpse(weather_df)
+dim(weather_df)
+
+# Keep variables needed for the analysis
+weather_df <- weather_df |>
+  select(tmax, tmin, prcp) |>
+  drop_na()
+
+# Check cleaned data
+glimpse(weather_df)
+dim(weather_df)
+```
+
+```{r}
+# Set seed for reproducibility
+set.seed(123)
+
+# Generate 5000 bootstrap samples and fit a linear regression model
+bootstrap_results <- weather_df |>
+  modelr::bootstrap(n = 5000) |>
+  mutate(
+    models = map(
+      strap,
+      ~ lm(tmax ~ tmin + prcp, data = .x)
+    ),
+    r_squared = map_dbl(
+      models,
+      ~ broom::glance(.x)$r.squared
+    ),
+    beta_product = map_dbl(
+      models,
+      ~ {
+        broom::tidy(.x) |>
+          filter(term %in% c("tmin", "prcp")) |>
+          pull(estimate) |>
+          prod()
+      }
+    )
+  ) |>
+  select(r_squared, beta_product)
+
+# Inspect bootstrap results
+glimpse(bootstrap_results)
+```
+
+```{r}
+# Plot the bootstrap distribution of R-squared
+bootstrap_results |>
+  ggplot(aes(x = r_squared)) +
+  geom_histogram(bins = 40) +
+  labs(
+    title = "Bootstrap Distribution of R-squared",
+    x = "R-squared",
+    y = "Count"
+  ) +
+  theme_minimal()
+
+# Plot the bootstrap distribution of the coefficient product
+bootstrap_results |>
+  ggplot(aes(x = beta_product)) +
+  geom_histogram(bins = 40) +
+  labs(
+    title = "Bootstrap Distribution of Beta 1 Times Beta 2",
+    x = "Beta 1 x Beta 2",
+    y = "Count"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+# Calculate 95% bootstrap confidence intervals
+bootstrap_results |>
+  summarise(
+    r_squared_lower = quantile(r_squared, 0.025),
+    r_squared_upper = quantile(r_squared, 0.975),
+    beta_product_lower = quantile(beta_product, 0.025),
+    beta_product_upper = quantile(beta_product, 0.975)
+  )
+```
+
+The bootstrap distribution of R-squared is approximately symmetric and centered around 0.94, indicating that the model explains a large proportion of the variation in maximum temperature using minimum temperature and precipitation. The 95% bootstrap confidence interval for R-squared is (0.934, 0.946).
+
+The bootstrap distribution of the product of the two regression coefficients is approximately bell-shaped and centered around a negative value. The 95% bootstrap confidence interval for the product of the coefficients is (-0.00821, -0.00373). Since this interval does not include zero, there is evidence that the product of the coefficients is negative.
